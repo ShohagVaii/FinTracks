@@ -39,22 +39,6 @@ data class FlushResult(val drained: Boolean, val pending: Int, val refused: Int,
 class LocalOutbox(ctx: Context, repo: Repository) {
     @Volatile private var repo: Repository = repo
 
-    companion object {
-        private val instances = HashMap<String, LocalOutbox>()
-
-        /**
-         * The one queue for this phone. The app, the daily worker and SMS saves all share it, so they never
-         * overwrite each other's pending file. Callers pass the Repository they hold; the newest one is used.
-         */
-        @Synchronized
-        fun shared(ctx: Context, repo: Repository): LocalOutbox {
-            val app = ctx.applicationContext
-            val box = instances.getOrPut(app.filesDir.path) { LocalOutbox(app, repo) }
-            box.repo = repo
-            return box
-        }
-    }
-
     private val dir = File(ctx.applicationContext.filesDir, "local").apply { mkdirs() }
     private val lock = Mutex()
     private var loadedKey: String? = null
@@ -230,6 +214,20 @@ class LocalOutbox(ctx: Context, repo: Repository) {
     }
 
     companion object {
+        private val instances = HashMap<String, LocalOutbox>()
+
+        /**
+         * The one queue for this phone. The app, the daily worker and SMS saves all share it, so they never
+         * overwrite each other's pending file. Callers pass the Repository they hold; the newest one is used.
+         */
+        @Synchronized
+        fun shared(ctx: Context, repo: Repository): LocalOutbox {
+            val app = ctx.applicationContext
+            val box = instances.getOrPut(app.filesDir.path) { LocalOutbox(app, repo) }
+            box.repo = repo
+            return box
+        }
+
         /** Builds one queued change. insert/update carry the full row (for display) and the body (for the server). */
         fun op(kind: String, table: String, id: String, body: JsonObject? = null, full: JsonObject? = null, group: String = ""): JsonObject {
             val map = linkedMapOf<String, JsonElement>(
