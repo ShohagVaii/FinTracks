@@ -272,7 +272,7 @@ fun ChatScreen(state: UiState, vm: AppViewModel, onClose: () -> Unit = {}) {
                 .fillMaxWidth()
                 .background(Brush.horizontalGradient(listOf(Tok_FF1E1B4B, Tok_FF3730A3)))
                 .topInsetPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
