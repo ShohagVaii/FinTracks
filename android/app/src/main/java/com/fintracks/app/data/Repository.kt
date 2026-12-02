@@ -3,7 +3,7 @@ package com.fintracks.app.data
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import androidx.security.crypto.MasterKeys
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -299,8 +299,9 @@ object SecureSession {
     fun get(ctx: Context): SharedPreferences = cached ?: synchronized(this) {
         cached ?: runCatching {
             EncryptedSharedPreferences.create(
-                ctx, FILE,
-                MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                FILE,
+                MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                ctx,
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
