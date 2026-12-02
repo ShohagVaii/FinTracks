@@ -143,7 +143,7 @@ object SmsParser {
             "pm" -> if (h < 12) h += 12
             "am" -> if (h == 12) h = 0
         }
-        return "%02d:%02d".format(h, min)
+        return String.format(java.util.Locale.ROOT, "%02d:%02d", h, min)
     }
 
     /** First currency-marked amount that is not a balance, fee or charge. */
@@ -274,7 +274,7 @@ class SmsReceiver : BroadcastReceiver() {
     /** Queues the insert in the offline outbox (the same path as the app's own save), then sends it. */
     private suspend fun addTransaction(ctx: Context, s: SmsSuggestion) {
         val repo = Repository(ctx)
-        val outbox = LocalOutbox(ctx, repo)
+        val outbox = LocalOutbox.shared(ctx, repo)
         val id = java.util.UUID.randomUUID().toString()
         val body = row(
             "id" to id,

@@ -77,7 +77,17 @@ object AppLock {
     fun setPin(ctx: Context, pin: String) {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
-        prefs(ctx).edit().putString("pin_salt", saltB64).putString("pin_hash", hash(saltB64, pin)).apply()
+        prefs(ctx).edit().putString("pin_salt", saltB64).putString("pin_hash", hash(saltB64, pin)).putInt("pin_len", pin.length).apply()
+    }
+
+    /** Length of the saved PIN (4..6), or 0 for a PIN saved by an older build. */
+    fun pinLength(ctx: Context): Int = prefs(ctx).getInt("pin_len", 0)
+
+    /** Compares without counting a failure. Used while digits are still being typed. */
+    fun matchesPin(ctx: Context, pin: String): Boolean {
+        val p = prefs(ctx)
+        val salt = p.getString("pin_salt", null) ?: return false
+        return p.getString("pin_hash", null) == hash(salt, pin)
     }
 
     /** Seconds left in the lock-out, or 0. Five wrong PINs lock input for 30 s, then 2 min, then 10 min. */
@@ -177,11 +187,26 @@ fun LockScreen(onSignOut: () -> Unit) {
         if (AppLock.lockoutRemaining(ctx) > 0) { error = tr("অনেকবার ভুল PIN। কিছুক্ষণ পর আবার চেষ্টা করুন", "Too many wrong PINs. Try again later"); return }
         if (pin.length >= 6) return
         pin += d
-        if (pin.length >= 4 && AppLock.checkPin(ctx, pin)) {
+        val want = AppLock.pinLength(ctx)
+        if (want > 0) {
+            // The PIN length is known: check once, when the last digit is typed. One entry = one counted attempt.
+            if (pin.length < want) return
+            if (AppLock.checkPin(ctx, pin)) {
+                pin = ""
+                ripple++
+                unlockPending = true
+            } else {
+                error = tr("ভুল PIN", "Wrong PIN")
+                shakes++
+                pin = ""
+            }
+        } else if (pin.length >= 4 && AppLock.matchesPin(ctx, pin)) {
+            // Older PIN without a stored length: a match is accepted at any length, and only a full wrong entry is counted.
             pin = ""
             ripple++
             unlockPending = true
         } else if (pin.length == 6) {
+            AppLock.checkPin(ctx, pin)
             error = tr("ভুল PIN", "Wrong PIN")
             shakes++
             pin = ""

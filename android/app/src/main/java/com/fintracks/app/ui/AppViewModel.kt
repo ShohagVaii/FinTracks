@@ -137,7 +137,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Cash counter history: device first, then the cash_counts table (see Counter.kt). */
     val cashCounts = CashCountStore(app, repo, viewModelScope)
     /** Local-first store for every table: saved copy, queued writes and sync (see LocalOutbox.kt). */
-    val outbox = LocalOutbox(app, repo)
+    val outbox = LocalOutbox.shared(app, repo)
     /** Profile as last read from the server; queued profile changes are applied on top of it. */
     private var serverProfile: JsonObject? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -360,7 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             existing
         } else {
             val d = range.to ?: LocalDate.now()
-            val ym = "%04d%02d".format(d.year, d.monthValue)
+            val ym = String.format(java.util.Locale.ROOT, "%04d%02d", d.year, d.monthValue)
             val used = repo.list("voucher_registry", "select=batch_id&type=eq.SUMMARY&batch_id=like.STMT$ym*")
                 .map { it.str("batch_id") }.toSet()
             if (used.isEmpty()) "STMT$ym" else "STMT$ym-${used.size + 1}"

@@ -92,7 +92,7 @@ object Sync {
     }
 
     /** Full sync used by the app after login and by the daily worker. Returns the fresh tables. */
-    suspend fun run(ctx: Context, repo: Repository, privacy: Boolean, outbox: LocalOutbox = LocalOutbox(ctx, repo)): Map<String, List<JsonObject>> {
+    suspend fun run(ctx: Context, repo: Repository, privacy: Boolean, outbox: LocalOutbox = LocalOutbox.shared(ctx, repo)): Map<String, List<JsonObject>> {
         var tables = fetchTables(repo)
         if (materializeRecurring(ctx, outbox, liveTables(tables)["transactions"].orEmpty())) {
             outbox.flush()
@@ -113,8 +113,12 @@ class DailySyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         return try {
             val repo = Repository(applicationContext)
             if (repo.session == null) return Result.success()
-            val outbox = LocalOutbox(applicationContext, repo)
-            Sync.run(applicationContext, repo, privacy = false, outbox = outbox)
+            val outbox = LocalOutbox.shared(applicationContext, repo)
+            // The widget follows the account's privacy setting. If it cannot be read, privacy stays on.
+            val privacy = runCatching {
+                repo.list("profiles", "select=is_privacy_mode&id=eq.${repo.uid()}").firstOrNull()?.bool("is_privacy_mode") == true
+            }.getOrDefault(true)
+            Sync.run(applicationContext, repo, privacy = privacy, outbox = outbox)
             outbox.flush()
             Result.success()
         } catch (e: Exception) {

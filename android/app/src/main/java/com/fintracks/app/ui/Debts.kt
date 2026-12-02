@@ -1021,14 +1021,14 @@ private fun QuickPayDialog(person: JsonObject, state: UiState, vm: AppViewModel,
         }
         Text(tr("বাকি: ", "Balance: ") + taka(balance, p), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterPill(tr("সম্পূর্ণ", "Full"), false) { amount = "%.2f".format(balance) }
-            FilterPill(tr("অর্ধেক", "Half"), false) { amount = "%.2f".format(balance / 2) }
+            FilterPill(tr("সম্পূর্ণ", "Full"), false) { amount = String.format(Locale.ROOT, "%.2f", balance) }
+            FilterPill(tr("অর্ধেক", "Half"), false) { amount = String.format(Locale.ROOT, "%.2f", balance / 2) }
         }
         QuickAmountChips(onPick = { amount = it.toString() }, amounts = listOf(500, 1000))
         if (balance > 0.005) {
             Slider(
                 value = (a ?: 0.0).coerceIn(0.0, balance).toFloat(),
-                onValueChange = { amount = "%.0f".format(it) },
+                onValueChange = { amount = String.format(Locale.ROOT, "%.0f", it) },
                 valueRange = 0f..balance.toFloat()
             )
         }

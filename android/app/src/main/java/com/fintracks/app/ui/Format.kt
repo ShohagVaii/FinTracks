@@ -56,4 +56,5 @@ val PAYMENT_MODES: List<String> get() = CatStore.paymentMethods().map { it.first
 val MOODS = listOf("😊", "😐", "😞", "😡")
 
 /** Parses user input like "১২০০" or "1,200.50". Returns null when it is not a number. */
-fun parseAmount(text: String): Double? = text.replace(",", "").trim().toDoubleOrNull()
+fun parseAmount(text: String): Double? =
+    com.fintracks.app.data.SmsParser.normalizeDigits(text).replace(",", "").trim().toDoubleOrNull()

@@ -1,5 +1,8 @@
 package com.fintracks.app.data
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
 import android.content.Context
 import com.fintracks.app.BuildConfig
 import kotlinx.serialization.builtins.ListSerializer
@@ -151,8 +154,12 @@ class Repository(context: Context) {
             block(current.accessToken)
         } catch (e: SupabaseException) {
             if (e.code != 401) throw e
-            val fresh = api.refresh(current.refreshToken)
-            session = fresh
+            // Supabase rotates refresh tokens: a second refresh with the old token would fail.
+            val fresh = refreshLock.withLock {
+                val latest = session
+                if (latest != null && latest.accessToken != current.accessToken) latest
+                else api.refresh(current.refreshToken).also { session = it }
+            }
             block(fresh.accessToken)
         }
     }
@@ -260,3 +267,6 @@ class Repository(context: Context) {
         private const val KEY_SESSION = "session"
     }
 }
+
+/** Shared by every Repository in this process (the app and the daily worker). */
+private val refreshLock = Mutex()

@@ -36,7 +36,25 @@ data class FlushResult(val drained: Boolean, val pending: Int, val refused: Int,
  *   and a refresh from the server never hides them. A queued delete is a tombstone: a refresh cannot
  *   bring the row back before the delete is sent.
  */
-class LocalOutbox(ctx: Context, private val repo: Repository) {
+class LocalOutbox(ctx: Context, repo: Repository) {
+    @Volatile private var repo: Repository = repo
+
+    companion object {
+        private val instances = HashMap<String, LocalOutbox>()
+
+        /**
+         * The one queue for this phone. The app, the daily worker and SMS saves all share it, so they never
+         * overwrite each other's pending file. Callers pass the Repository they hold; the newest one is used.
+         */
+        @Synchronized
+        fun shared(ctx: Context, repo: Repository): LocalOutbox {
+            val app = ctx.applicationContext
+            val box = instances.getOrPut(app.filesDir.path) { LocalOutbox(app, repo) }
+            box.repo = repo
+            return box
+        }
+    }
+
     private val dir = File(ctx.applicationContext.filesDir, "local").apply { mkdirs() }
     private val lock = Mutex()
     private var loadedKey: String? = null
@@ -74,8 +92,10 @@ class LocalOutbox(ctx: Context, private val repo: Repository) {
         )
         val target = fileFor(key())
         val tmp = File(dir, target.name + ".tmp")
-        tmp.writeText(root.toString())
-        tmp.renameTo(target)
+        val text = root.toString()
+        tmp.writeText(text)
+        // If the rename fails, write the file directly instead of losing the queue silently.
+        if (!tmp.renameTo(target)) target.writeText(text)
     }
 
     /** Clears memory; with [deleteFile] also removes this user's saved copy and queue from the phone. */

@@ -122,7 +122,7 @@ private val FIXED_HOLIDAYS = mapOf(
 )
 
 fun holidayOn(d: LocalDate): String? =
-    DATED_HOLIDAYS[d.toString()] ?: FIXED_HOLIDAYS["%02d-%02d".format(d.monthValue, d.dayOfMonth)]
+    DATED_HOLIDAYS[d.toString()] ?: FIXED_HOLIDAYS[String.format(Locale.ROOT, "%02d-%02d", d.monthValue, d.dayOfMonth)]
 
 /* ---------- Birthday wish (08:00 daily, works offline from a local copy of the birthday days) ---------- */
 
@@ -135,7 +135,7 @@ object BirthdayWish {
     /** Keeps a local copy of birthday month-days, so the background job does not need the network. */
     fun mirror(ctx: Context, marks: List<CalMark>) {
         val days = marks.filter { it.kind == "birthday" }
-            .map { "%02d-%02d".format(it.date.monthValue, it.date.dayOfMonth) }
+            .map { String.format(Locale.ROOT, "%02d-%02d", it.date.monthValue, it.date.dayOfMonth) }
             .distinct()
         prefs(ctx).edit().putString("days", days.joinToString(",")).apply()
     }
@@ -168,7 +168,7 @@ class BirthdayWishWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val ctx = applicationContext
         val today = LocalDate.now()
-        val key = "%02d-%02d".format(today.monthValue, today.dayOfMonth)
+        val key = String.format(Locale.ROOT, "%02d-%02d", today.monthValue, today.dayOfMonth)
         if (key in BirthdayWish.days(ctx) && BirthdayWish.claimToday(ctx, today)) {
             val title = "শুভ জন্মদিন"
             val body = "আজ আপনার জন্মদিন। শুভেচ্ছা ও ভালো কাটুক দিনটি!"
