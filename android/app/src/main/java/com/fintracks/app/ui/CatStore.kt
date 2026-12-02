@@ -28,6 +28,8 @@ object CatStore {
     private const val K_DEF = "defaults"
     private const val K_METHODS = "methods"
     private const val K_STAMP = "stamp"
+    private const val K_REMOTE = "remote"
+    private const val K_DIRTY = "dirty"
 
     private var prefs: SharedPreferences? = null
     /** "Type|orig" -> (current name, icon, hidden). */
@@ -35,6 +37,10 @@ object CatStore {
     private var methods: List<Pair<String, String>> = DEFAULT_METHODS
     /** Time of the last change, epoch millis (0 = never changed). Last write wins between phones. */
     private var localStamp = 0L
+    /** Server updated_at of the last state this phone applied or pushed (0 = none). */
+    private var remoteStamp = 0L
+    /** True while a local change has not reached the server yet. */
+    private var dirty = false
 
     /** Set by the app: called after every local change, so it can be pushed to the server. */
     var onChange: (() -> Unit)? = null
@@ -51,6 +57,8 @@ object CatStore {
             saved.split("\n").mapNotNull { l -> l.split("\t").takeIf { it.size == 2 }?.let { it[0] to it[1] } }
         } ?: DEFAULT_METHODS
         localStamp = p.getLong(K_STAMP, 0L)
+        remoteStamp = p.getLong(K_REMOTE, 0L)
+        dirty = p.getBoolean(K_DIRTY, false)
     }
 
     private fun base(type: String) = if (type == "Income") INCOME_CATS else EXPENSE_CATS
@@ -98,8 +106,14 @@ object CatStore {
         return JSONObject().put("defaults", defs).put("methods", ms).toString()
     }
 
-    /** Takes the server copy as the current state. It is not a local change, so it is not pushed back. */
-    fun applyRemote(json: String, remoteStamp: Long) {
+    /** Server updated_at (epoch millis) of the last state this phone applied or pushed. */
+    fun remoteStampMs(): Long = remoteStamp
+
+    /** True when a local change has not been pushed yet. */
+    fun isDirty(): Boolean = dirty
+
+    /** Takes the server copy as the current state. Not a local change, so it is not pushed back. */
+    fun applyRemote(json: String, serverMs: Long) {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
         val newOverrides = mutableMapOf<String, Triple<String, String, Boolean>>()
         o.optJSONArray("defaults")?.let { arr ->
@@ -113,12 +127,22 @@ object CatStore {
         } ?: DEFAULT_METHODS
         overrides.clear(); overrides.putAll(newOverrides)
         methods = newMethods
-        localStamp = remoteStamp
+        remoteStamp = serverMs
+        localStamp = serverMs
+        dirty = false
+        saveAll()
+    }
+
+    /** Called after a successful push. Clears [dirty] only if no newer local change happened meanwhile. */
+    fun markPushed(stamp: Long) {
+        remoteStamp = stamp
+        if (localStamp == stamp) dirty = false
         saveAll()
     }
 
     private fun changed() {
         localStamp = System.currentTimeMillis()
+        dirty = true
         saveAll()
         onChange?.invoke()
     }
@@ -130,6 +154,13 @@ object CatStore {
             ?.putStringSet(K_DEF, overrides.map { (k, v) -> "$k|${v.first}|${v.second}|${if (v.third) "1" else "0"}" }.toSet())
             ?.putString(K_METHODS, methods.joinToString("\n") { "${it.first}\t${it.second}" })
             ?.putLong(K_STAMP, localStamp)
+            ?.putLong(K_REMOTE, remoteStamp)
+            ?.putBoolean(K_DIRTY, dirty)
             ?.apply()
     }
+}
+
+/** Emits once each time the app comes to the foreground, so the category state is pulled on resume. */
+object ResumeBus {
+    val resumes = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 }

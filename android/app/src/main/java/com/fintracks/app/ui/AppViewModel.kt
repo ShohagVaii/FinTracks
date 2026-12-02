@@ -2,6 +2,9 @@ package com.fintracks.app.ui
 
 import com.fintracks.app.data.AccountInfo
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import android.app.Application
 import android.content.Context
@@ -110,6 +113,8 @@ data class UiState(
     val pendingSync: Int = 0,
     /** Sync problem text (offline, server refused, session renewal). Shown by the sync indicator, never as a toast. */
     val syncError: String? = null,
+    /** Bumped when the category/payment-method state changes from another phone, so screens redraw. */
+    val catVersion: Int = 0,
     /** Demo mode: amounts are shown as fake numbers. Saved on the device. */
     val demo: Boolean = false
 ) {
@@ -149,6 +154,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (hasSession) publish(outbox.cached())
         if (hasSession) purgeExpiredTrash()
         CatStore.onChange = { viewModelScope.launch(Dispatchers.IO) { syncCatStore() } }
+        viewModelScope.launch { ResumeBus.resumes.collect { if (repo.session != null) syncCatStore() } }
         viewModelScope.launch { outbox.pendingCount.collect { n -> _state.update { it.copy(pendingSync = n) } } }
         if (hasSession) viewModelScope.launch { runGuarded { loadAll() } }
         watchNetwork()
@@ -245,6 +251,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             outbox.remember(base)
             publish(base, pendingSms = PendingSmsStore.load(getApplication()))
             if (outbox.pendingCount.value == 0) backfillBike()
+            syncCatStore()
             _state.update { it.copy(syncError = null) }
             syncRegistry(profile, liveTables(fetched)["transactions"].orEmpty())
         } catch (e: CancellationException) {
@@ -279,19 +286,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Category and payment-method overrides: pull when the server copy is newer, push when this phone's copy is
      * newer (last write wins by updated_at). Off until the migration is live; a failed request is retried later.
      */
-    private suspend fun syncCatStore() {
-        if (!SETTINGS_SYNC_LIVE || repo.session == null) return
-        val rows = runCatching { repo.list("user_settings", "select=value,updated_at&key=eq.catstore_v1") }.getOrNull() ?: return
-        val row = rows.firstOrNull()
-        val serverMs = row?.str("updated_at")?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0L
-        val local = CatStore.stampMs()
-        if (row != null && serverMs > local) { CatStore.applyRemote(row.str("value"), serverMs); return }
-        if (local > serverMs) {
-            val stamp = java.time.Instant.ofEpochMilli(local).toString()
+    private val catMutex = Mutex()
+    /** False after the last category sync failed; read by manual sync to show the failure. */
+    private var catSyncOk = true
+
+    /**
+     * Category and payment-method overrides, whole state under key catstore_v1 (last write wins).
+     * A phone with no unpushed edit follows the server whenever its updated_at differs from the one it last saw.
+     * A phone with an unpushed edit pushes unless the server copy is newer than that edit.
+     * Runs at app start, on resume, after each refresh, after each local change and in manual sync.
+     */
+    private suspend fun syncCatStore() = catMutex.withLock {
+        if (!SETTINGS_SYNC_LIVE || repo.session == null) return@withLock
+        catSyncOk = try {
+            catStoreSync()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(CAT_SYNC_TAG, "category sync failed: ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    private suspend fun catStoreSync() {
+        val row = repo.list("user_settings", "select=value,updated_at&key=eq.catstore_v1").firstOrNull()
+        val serverMs = row?.str("updated_at")?.let { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() } ?: 0L
+        val takeServer = row != null && (
+            if (CatStore.isDirty()) serverMs > CatStore.stampMs() else serverMs != CatStore.remoteStampMs()
+        )
+        if (takeServer) {
+            CatStore.applyRemote(row!!.str("value"), serverMs)
+            _state.update { it.copy(catVersion = it.catVersion + 1) }
+            return
+        }
+        if (CatStore.isDirty()) {
+            val stamp = CatStore.stampMs()
             val body = JsonObject(mapOf<String, JsonElement>(
-                "key" to JsonPrimitive("catstore_v1"), "value" to JsonPrimitive(CatStore.snapshot()), "updated_at" to JsonPrimitive(stamp)
+                "key" to JsonPrimitive("catstore_v1"),
+                "value" to JsonPrimitive(CatStore.snapshot()),
+                "updated_at" to JsonPrimitive(java.time.Instant.ofEpochMilli(stamp).toString())
             ))
-            runCatching { repo.upsert("user_settings", listOf(body), "user_id,key") }
+            repo.upsert("user_settings", listOf(body), "user_id,key")
+            CatStore.markPushed(stamp)
         }
     }
 
@@ -492,6 +529,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             ok = false
             _state.update { it.copy(syncError = offlineNotice(e)) }
+        }
+        if (!catSyncOk) {
+            ok = false
+            _state.update { it.copy(syncError = tr("ক্যাটাগরি সিঙ্ক হয়নি, আবার চেষ্টা করুন", "Category sync failed, try again")) }
         }
         return ok
     }
@@ -1060,3 +1101,5 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(pendingSms = remaining) }
     }
 }
+
+private const val CAT_SYNC_TAG = "FinTrack.CatSync"
