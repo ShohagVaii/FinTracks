@@ -575,6 +575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         outbox.reset(deleteFile = true)
         val app = getApplication<Application>()
         AppLock.disable(app)
+        com.fintracks.app.data.SecureSession.clear(app)
         listOf("fintrack_lock", "fintrack_recurring", "fintrack_reminders", "fintrack_notes", "fintrack_counter", "fintrack_debts", "fintrack_sync", "fintrack_daily").forEach {
             app.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit()
         }

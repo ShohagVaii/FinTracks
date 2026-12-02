@@ -98,7 +98,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 
 /** A newer signed build on GitHub Releases. [code] is the CI run number, the same number as versionCode. */
-data class UpdateInfo(val versionName: String, val code: Int, val sizeBytes: Long, val notes: List<String>, val apkUrl: String)
+data class UpdateInfo(
+    val versionName: String, val code: Int, val sizeBytes: Long, val notes: List<String>, val apkUrl: String,
+    /** SHA-256 hex from the GitHub asset digest; null for releases that do not publish one. */
+    val sha256: String? = null
+)
 
 object UpdateCenter {
     private const val LATEST_API = "https://api.github.com/repos/ShohagVaii/FinTracks/releases/latest"
@@ -144,7 +148,8 @@ object UpdateCenter {
                 .map { it.trim().trimStart('#', '-', '*', ' ') }
                 .filter { it.isNotEmpty() && !it.startsWith("Signed release build") }
                 .take(12)
-            UpdateInfo(versionName, code, asset["size"]?.jsonPrimitive?.long ?: 0L, notes, apkUrl)
+            val sha = asset["digest"]?.jsonPrimitive?.content?.removePrefix("sha256:")?.takeIf { it.length == 64 }
+            UpdateInfo(versionName, code, asset["size"]?.jsonPrimitive?.long ?: 0L, notes, apkUrl, sha)
         } catch (e: Exception) {
             null
         } finally {
@@ -286,6 +291,7 @@ object UpdateCenter {
             conn.readTimeout = 30_000
             if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             conn.inputStream.use { input ->
                 file.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -294,6 +300,7 @@ object UpdateCenter {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        digest.update(buf, 0, n)
                         done += n
                         if (total > 0) {
                             val p = (done.toFloat() / total).coerceIn(0f, 1f)
@@ -302,6 +309,16 @@ object UpdateCenter {
                     }
                 }
             }
+            // Check the file before the installer sees it: a partial or altered download is deleted.
+            if (info.sizeBytes > 0 && file.length() != info.sizeBytes) {
+                file.delete(); error("ডাউনলোড অসম্পূর্ণ")
+            }
+            val got = digest.digest().joinToString("") { "%02x".format(it) }
+            val want = info.sha256
+            if (want != null && !got.equals(want, ignoreCase = true)) {
+                file.delete(); error("ডাউনলোড যাচাই ব্যর্থ")
+            }
+            if (want == null) android.util.Log.w("FinTrack.Update", "release has no digest; size check only")
             file
         } finally {
             conn.disconnect()

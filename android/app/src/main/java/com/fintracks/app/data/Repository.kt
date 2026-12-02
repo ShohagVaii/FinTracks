@@ -1,5 +1,9 @@
 package com.fintracks.app.data
 
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -25,18 +29,30 @@ data class AccountInfo(val email: String, val verified: Boolean, val providers: 
 
 class Repository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("fintracks", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
     private val api = SupabaseApi()
     private val json = api.codec
 
+    private val secure: SharedPreferences get() = SecureSession.get(appContext)
+
+    /** The login session. Kept in the encrypted store; an older plain copy is moved over once. */
     var session: Session?
-        get() = prefs.getString(KEY_SESSION, null)
+        get() = (secure.getString(KEY_SESSION, null) ?: migrateLegacySession())
             ?.let { runCatching { json.decodeFromString(Session.serializer(), it) }.getOrNull() }
         set(value) {
-            prefs.edit().apply {
+            prefs.edit().remove(KEY_SESSION).apply()
+            secure.edit().apply {
                 if (value == null) remove(KEY_SESSION)
                 else putString(KEY_SESSION, json.encodeToString(Session.serializer(), value))
             }.apply()
         }
+
+    private fun migrateLegacySession(): String? {
+        val old = prefs.getString(KEY_SESSION, null) ?: return null
+        secure.edit().putString(KEY_SESSION, old).apply()
+        prefs.edit().remove(KEY_SESSION).apply()
+        return old
+    }
 
     fun uid(): String = session?.user?.id ?: throw SupabaseException(401, "লগইন করা নেই")
 
@@ -270,3 +286,32 @@ class Repository(context: Context) {
 
 /** Shared by every Repository in this process (the app and the daily worker). */
 private val refreshLock = Mutex()
+
+/**
+ * Encrypted store for the login session (AES-256 via the Android Keystore). If the Keystore cannot open it on
+ * this device, the session falls back to an unencrypted private file; that is logged, never silent.
+ */
+object SecureSession {
+    private const val TAG = "FinTrack.Secure"
+    private const val FILE = "fintracks_secure"
+    @Volatile private var cached: SharedPreferences? = null
+
+    fun get(ctx: Context): SharedPreferences = cached ?: synchronized(this) {
+        cached ?: runCatching {
+            EncryptedSharedPreferences.create(
+                ctx, FILE,
+                MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse {
+            Log.w(TAG, "encrypted store unavailable: ${it.javaClass.simpleName}")
+            ctx.getSharedPreferences("${FILE}_fallback", Context.MODE_PRIVATE)
+        }.also { cached = it }
+    }
+
+    /** Removes the stored session on this phone (used by the local-data wipe). */
+    fun clear(ctx: Context) {
+        get(ctx).edit().clear().commit()
+    }
+}
